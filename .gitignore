@@ -1,9 +1,0 @@
-.venv/
-__pycache__/
-.pytest_cache/
-.ruff_cache/
-.env
-models/
-data/raw/
-data/work_orders/
-dist/

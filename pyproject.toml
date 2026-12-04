@@ -1,7 +1,7 @@
 [project]
 name = "patrol-agent"
 version = "0.1.0"
-description = "Edge-side inspection agent: local LLM + function calling for plant patrol scenarios"
+description = "Add your description here"
 authors = [
     { name = "yin063", email = "365701458@qq.com" }
 ]
@@ -26,13 +26,3 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "-q"
-
-[tool.ruff]
-line-length = 100
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "W"]
