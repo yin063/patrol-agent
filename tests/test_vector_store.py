@@ -67,3 +67,30 @@ def test_search_empty_store_returns_empty() -> None:
     """空库查询不报错，返回空列表。"""
     store = MiniVectorStore(embed_fn=fake_embed)
     assert store.search("随便问点什么", top_k=2) == []
+
+
+# ===== 3. 需求变更（12-04）：命中结果要连同相似度分数一起返回 =====
+
+
+def test_search_with_scores_returns_pairs() -> None:
+    """每条结果应是 (原文, 分数) 对，长度遵守 top_k。"""
+    results = _make_store().search_with_scores("泵的轴承温度上限", top_k=2)
+    assert len(results) == 2
+    text, score = results[0]
+    assert "泵" in text
+    assert isinstance(score, float)
+
+
+def test_search_with_scores_top_hit_is_perfect_match() -> None:
+    """问"泵"，第一名应是泵的资料；假 embed 下方向完全相同，分数应恰好为 1。"""
+    results = _make_store().search_with_scores("泵的轴承温度上限", top_k=1)
+    text, score = results[0]
+    assert "泵" in text
+    assert score == pytest.approx(1.0)
+
+
+def test_search_with_scores_sorted_descending() -> None:
+    """分数必须从高到低排。"""
+    results = _make_store().search_with_scores("泵的轴承温度上限", top_k=3)
+    scores = [score for _, score in results]
+    assert scores == sorted(scores, reverse=True)

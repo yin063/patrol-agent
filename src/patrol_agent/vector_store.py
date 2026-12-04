@@ -31,3 +31,12 @@ class MiniVectorStore:
         ]
         similarities.sort(key=lambda x: x[0], reverse=True)
         return [self.texts[i] for _, i in similarities[:top_k]]
+
+    def search_with_scores(self, query: str, top_k: int = 2) -> list[tuple[str, float]]:
+        query_vector = self.embed_fn(query)
+        similarities = [
+            (cosine_similarity(query_vector, vector), i)
+            for i, vector in enumerate(self.vectors)
+        ]
+        similarities.sort(key=lambda x: x[0], reverse=True)
+        return [(self.texts[i], score) for score, i in similarities[:top_k]]
