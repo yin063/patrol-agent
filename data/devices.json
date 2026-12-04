@@ -1,0 +1,24 @@
+{
+  "devices": [
+    {"device_id": "P-101", "name": "给料离心泵", "type": "离心泵", "location": "一车间泵区A排3号位", "metrics": [{"metric": "出口压力", "unit": "MPa", "min": 0.8, "max": 1.6}, {"metric": "轴承温度", "unit": "℃", "min": 20, "max": 75}], "status": "运行中"},
+    {"device_id": "P-102", "name": "循环水离心泵", "type": "离心泵", "location": "一车间泵区A排4号位", "metrics": [{"metric": "出口压力", "unit": "MPa", "min": 0.4, "max": 0.9}, {"metric": "轴承温度", "unit": "℃", "min": 20, "max": 75}], "status": "运行中"},
+    {"device_id": "P-103", "name": "回流离心泵", "type": "离心泵", "location": "一车间泵区B排1号位", "metrics": [{"metric": "出口压力", "unit": "MPa", "min": 0.6, "max": 1.2}, {"metric": "轴承温度", "unit": "℃", "min": 20, "max": 75}], "status": "运行中"},
+    {"device_id": "P-104", "name": "备用给料离心泵", "type": "离心泵", "location": "一车间泵区B排2号位", "metrics": [{"metric": "出口压力", "unit": "MPa", "min": 0.8, "max": 1.6}, {"metric": "轴承温度", "unit": "℃", "min": 20, "max": 75}], "status": "备用的"},
+    {"device_id": "P-105", "name": "污油回收泵", "type": "离心泵", "location": "二车间污油区1号位", "metrics": [{"metric": "出口压力", "unit": "MPa", "min": 0.3, "max": 0.7}, {"metric": "轴承温度", "unit": "℃", "min": 20, "max": 75}], "status": "运行中"},
+    {"device_id": "XV-201", "name": "进料调节阀", "type": "电动阀", "location": "一车间管廊层J2", "metrics": [{"metric": "阀位开度", "unit": "%", "min": 0, "max": 100}], "status": "运行中"},
+    {"device_id": "XV-202", "name": "回流切断阀", "type": "电动阀", "location": "一车间管廊层J5", "metrics": [{"metric": "阀位开度", "unit": "%", "min": 0, "max": 100}], "status": "运行中"},
+    {"device_id": "XV-203", "name": "蒸汽总管切断阀", "type": "电动阀", "location": "锅炉房外管廊G1", "metrics": [{"metric": "阀位开度", "unit": "%", "min": 0, "max": 100}], "status": "运行中"},
+    {"device_id": "XV-204", "name": "紧急放空阀", "type": "电动阀", "location": "一车间管廊层J8", "metrics": [{"metric": "阀位开度", "unit": "%", "min": 0, "max": 100}], "status": "关闭"},
+    {"device_id": "PT-301", "name": "反应釜进口压力表", "type": "压力表", "location": "二车间反应釜R1平台", "metrics": [{"metric": "表压", "unit": "MPa", "min": 1.0, "max": 2.5}], "status": "运行中"},
+    {"device_id": "PT-302", "name": "反应釜出口压力表", "type": "压力表", "location": "二车间反应釜R1平台", "metrics": [{"metric": "表压", "unit": "MPa", "min": 0.6, "max": 1.8}], "status": "运行中"},
+    {"device_id": "PT-303", "name": "蒸汽总管压力表", "type": "压力表", "location": "锅炉房外管廊G2", "metrics": [{"metric": "表压", "unit": "MPa", "min": 0.8, "max": 1.4}], "status": "运行中"},
+    {"device_id": "PT-304", "name": "循环水回水压力表", "type": "压力表", "location": "一车间泵区A排端头", "metrics": [{"metric": "表压", "unit": "MPa", "min": 0.2, "max": 0.5}], "status": "运行中"},
+    {"device_id": "TE-401", "name": "反应釜釜底温度传感器", "type": "温度传感器", "location": "二车间反应釜R1釜底", "metrics": [{"metric": "釜底温度", "unit": "℃", "min": 120, "max": 185}], "status": "运行中"},
+    {"device_id": "TE-402", "name": "反应釜釜顶温度传感器", "type": "温度传感器", "location": "二车间反应釜R1釜顶", "metrics": [{"metric": "釜顶温度", "unit": "℃", "min": 100, "max": 160}], "status": "运行中"},
+    {"device_id": "TE-403", "name": "导热油炉出口温度传感器", "type": "温度传感器", "location": "导热油炉区2号位", "metrics": [{"metric": "油温", "unit": "℃", "min": 200, "max": 280}], "status": "运行中"},
+    {"device_id": "TE-404", "name": "循环水池温度传感器", "type": "温度传感器", "location": "循环水池北侧", "metrics": [{"metric": "水温", "unit": "℃", "min": 15, "max": 40}], "status": "运行中"},
+    {"device_id": "GD-501", "name": "可燃气体检测仪", "type": "气体检测仪", "location": "一车间泵区A排上方", "metrics": [{"metric": "可燃气体浓度", "unit": "ppm", "min": 0, "max": 50}], "status": "运行中"},
+    {"device_id": "GD-502", "name": "硫化氢检测仪", "type": "气体检测仪", "location": "二车间污水井旁", "metrics": [{"metric": "硫化氢浓度", "unit": "ppm", "min": 0, "max": 10}], "status": "运行中"},
+    {"device_id": "GD-503", "name": "氯气检测仪", "type": "气体检测仪", "location": "罐区装卸臂3号位", "metrics": [{"metric": "氯气浓度", "unit": "ppm", "min": 0, "max": 1}], "status": "运行中"}
+  ]
+}
