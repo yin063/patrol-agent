@@ -40,3 +40,4 @@ class MiniVectorStore:
         ]
         similarities.sort(key=lambda x: x[0], reverse=True)
         return [(self.texts[i], score) for score, i in similarities[:top_k]]
+

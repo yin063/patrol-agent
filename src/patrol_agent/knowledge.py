@@ -18,12 +18,12 @@ def load_chunks(manuals_dir: str | Path) -> list[str]:
         def flush() -> None:
             body = "\n".join(section_lines).strip()
             if section_name and body:
-                chunks.append(f"{title}`·`{section_name}\n{body}")
+                chunks.append(f"{title}·{section_name}\n{body}")
 
         for line in lines[1:]:
             if line.startswith("##"):
                 flush()
-                section_name = line.removeprefix("##").strip()
+                section_name = line.removeprefix("## ").strip()
                 section_lines = []
             else:
                 section_lines.append(line)
