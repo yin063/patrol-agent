@@ -46,7 +46,7 @@ def embed(client: OpenAI, text: str) -> list[float]:
 
 
 def build_store(client: OpenAI) -> MiniVectorStore:
-    """把三本手册的知识块灌进向量库（第 2 关的类，第 4 关的块，真 embed 注入）。"""
+    """把三本手册的知识块灌进向量库（embed 注入）。"""
     store = MiniVectorStore(embed_fn=lambda text: embed(client, text))
     for chunk in load_chunks(MANUALS_DIR):
         store.add(chunk)
