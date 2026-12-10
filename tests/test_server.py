@@ -65,18 +65,38 @@ def test_ask_returns_answer_and_sources(client: TestClient) -> None:
     assert "泵手册" in data["sources"][0][0]
 
 
+def test_stream_answer_sends_sources_first() -> None:
+    """班长的需求：流的第一条事件就是检索依据（原文+分数），delta 之后才出场。"""
+    events = list(stream_answer(FakeClient(), make_store(), "泵怎么维护"))
+    first = events[0]
+    assert first.startswith("data: ")
+    assert first.endswith("\n\n")
+    payload = json.loads(first.removeprefix("data: ").strip())
+    sources = payload["sources"]
+    assert len(sources) == 2  # 假库里就 2 块资料
+    assert all("text" in s and "score" in s for s in sources)
+    assert "泵手册" in sources[0]["text"]  # 假 embed 下"泵"必然排第一
+    assert sources[0]["score"] == pytest.approx(1.0)
+    # 之后照旧：delta 流 + [DONE] 收尾
+    assert "delta" in json.loads(events[1].removeprefix("data: ").strip())
+    assert events[-1] == "data: [DONE]\n\n"
+
+
 def test_stream_answer_formats_sse() -> None:
-    """stream_answer 产出的是合法 SSE：每事件 data: 开头、空行结尾，[DONE] 收尾。"""
+    """stream_answer 产出的是合法 SSE：每事件 data: 开头、空行结尾，[DONE] 收尾。
+
+    合同更新（12-11 班长需求）：第一条事件是 sources（依据），之后才是 delta 流。
+    """
     events = list(stream_answer(FakeClient(), make_store(), "泵怎么维护"))
     assert events, "一个事件都没吐"
-    for event in events[:-1]:
+    for event in events[1:-1]:
         assert event.startswith("data: ")
         assert event.endswith("\n\n")
         payload = json.loads(event.removeprefix("data: ").strip())
         assert "delta" in payload
     assert events[-1] == "data: [DONE]\n\n"
     body = "".join(
-        json.loads(e.removeprefix("data: ")).get("delta", "") for e in events[:-1]
+        json.loads(e.removeprefix("data: ")).get("delta", "") for e in events[1:-1]
     )
     assert body == "".join(PIECES)
 

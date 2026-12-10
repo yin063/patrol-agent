@@ -11,8 +11,8 @@ SSE（Server-Sent Events）是服务器往浏览器单向推文本流的标准�
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 import json
+from collections.abc import Iterator
 
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
@@ -31,7 +31,7 @@ class AskRequest(BaseModel):
 
 
 def create_app(client: OpenAI, store: MiniVectorStore) -> FastAPI:
-    """应用工厂：client/store 从外面注入——测试塞假的，生产塞真的。"""
+
     app = FastAPI(title="patrol-agent")
 
     @app.post("/ask")
@@ -48,16 +48,17 @@ def create_app(client: OpenAI, store: MiniVectorStore) -> FastAPI:
     return app
 
 
+def format_sources_event(hits: list[tuple[str, float]]) -> str:
+    sources = [{"text": text, "score": score} for text, score in hits]
+    return f"data: {json.dumps({'sources': sources}, ensure_ascii=False)}\n\n"
+
+
 def stream_answer(
     client: OpenAI, store: MiniVectorStore, question: str, top_k: int = 3
 ) -> Iterator[str]:
-    """流式 RAG：检索 → stream=True 调 qwen2.5 → 每段文字包成 SSE 事件 yield 出去。
 
-    SSE 事件 = 一行 data: 开头的 JSON + 两个真实换行符收尾；
-    循环结束再单独发一条 data: [DONE]。
-    换行在源码里写转义序列：一个反斜杠 + 字母 n（写成两个反斜杠就变成字面上的 "\\n" 文字了）。
-    """
     hits = store.search_with_scores(question, top_k=top_k)
+    yield format_sources_event(hits)  # 班长需求：第一条事件先发依据
     context = "\n\n".join(f"[资料{i}] {text}" for i, (text, _score) in enumerate(hits, 1))
     response = client.chat.completions.create(
         model=LLM_MODEL,
@@ -65,8 +66,9 @@ def stream_answer(
         stream=True
     )
     for chunk in response:
-        if chunk.choices[0].delta.content is not None:
-            yield f"data: {json.dumps({'delta': chunk.choices[0].delta.content}, ensure_ascii=False)}\n\n"
+        delta = chunk.choices[0].delta.content
+        if delta is not None:
+            yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
     yield "data: [DONE]\n\n"
 
 
