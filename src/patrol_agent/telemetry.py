@@ -1,6 +1,7 @@
 import json
-from random import uniform
 from datetime import datetime
+from random import uniform
+
 
 def load_devices(path) ->list:
     with open(path, "r", encoding="utf-8") as f:
