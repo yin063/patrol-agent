@@ -12,7 +12,9 @@ def check_reading(reading, device) -> dict | None:
                 "timestamp": reading["timestamp"],
                 "危险等级": "高"
                 }
-                elif reading["value"] < metric_def["max"] and reading["value"] > 0.9 * metric_def["max"]:
+                elif (
+                reading["value"] < metric_def["max"]
+                and reading["value"] > 0.9 * metric_def["max"]):
                     return {
                 "device_id": reading["device_id"],
                 "metric": metric_def["metric"],
