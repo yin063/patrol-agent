@@ -12,22 +12,90 @@ def fake_search(query, top_k=3):
     print("收到查询:", query)
     return ["假片段1: 出口压力超限应检查泵入口滤网", "假片段2: ...", "假片段3: ..."]
 
+def advise(ticket, search, ask_fn) -> str:
+    actions = suggest_actions(ticket, search)
+    context = "\n\n".join(actions)
+    alert = ticket["alerts"][0]
+    device = ticket["device_id"]
+    metric = alert["metric"]
+    value = alert["value"]
+    level = alert["危险等级"]
+    question = f"设备【{device}】发生【{level}】级报警，指标【{metric}】当前值为【{value}】，应如何处置？"
+    return ask_fn(question, context)
+
+
+
 if __name__ == "__main__":
+    # ==========================================
+    # 0. 构造测试用的工单数据（P-101 出口压力超限）
+    # ==========================================
     ticket = {
         "device_id": "P-101",
-        "alerts": [ {
+        "alerts": [
+            {
                 "device_id": "P-101",
                 "metric": "出口压力",
                 "unit": "MPa",
-                "index": (0.8, 1.6),
                 "value": 1.85,
-                "timestamp": "2026-12-12 16:00:00",
                 "危险等级": "高"
-            }],
+            }
+        ],
         "timestamp": "2026-12-12 16:00:00",
         "status": "待处理",
         "level": "高",
         "num": "P-101_2026-12-12 16:00:00",
     }
-    actions = suggest_actions(ticket, fake_search)
-    print("建议操作:", actions)
+
+    # ==========================================
+    # 验收线 1：离线线（Mock 测试，跑通逻辑，不连大模型）
+    # ==========================================
+    # print("\n" + "="*20 + " 离线线 开始 " + "="*20)
+
+    # def fake_search(query, top_k=3):
+    #     print(f"[假的 Search] 收到查询: {query}，准备去知识库搜前 {top_k} 条...")
+    #     return ["假片段1: 出口压力超限应检查泵入口滤网", "假片段2: 开大回流阀", "假片段3: ..."]
+
+    # def fake_ask(question, context):
+    #     print("\n[fake_ask] 收到的问题 (Question):")
+    #     print(f"  -> {question}")
+    #     print("\n[fake_ask] 收到的资料 (Context):")
+    #     print(f"  -> {context}")
+    #     return "假装的建议：请立刻停机，并清理入口滤网。"
+
+    # # 调用你的核心函数
+    # mock_answer = advise(ticket, fake_search, fake_ask)
+    # print(f"\n✅ 离线线最终输出: {mock_answer}")
+    # print("="*20 + " 离线线 结束 " + "="*20)
+
+
+    # ==========================================
+    # 验收线 2：真线（连本地 Ollama，跑通真正的 RAG）
+    # ==========================================
+    print("\n" + "="*20 + " 真线 开始 " + "="*20)
+
+    # 👇 导入你之前写好的 rag.py 里的组件（请根据你的实际包路径调整）
+    from patrol_agent.rag import LLM_MODEL, build_messages, build_store, make_client
+
+    print("正在连接本地 Ollama 并加载知识库（可能需要几秒钟）...")
+    client = make_client()
+    store = build_store(client)
+
+    def real_ask(question: str, context: str) -> str:
+        print("\n[real_ask] 准备发给大模型，正在等待 Qwen 思考...")
+        # 1. 组装 messages（用你之前写好的 build_messages）
+        messages = build_messages(question, context)
+
+        # 2. 发起流式或非流式请求（这里用非流式演示）
+        response = client.chat.completions.create(
+            model=LLM_MODEL,
+            messages=messages,
+        )
+        # 3. 返回真正的文本
+        return response.choices[0].message.content
+
+    # 调用你的核心函数，这次传入的是真实的 store.search 和 real_ask
+    real_answer = advise(ticket, store.search, real_ask)
+
+    print("\n========= AI 专家真实处置建议 =========")
+    print(real_answer)
+    print("=======================================")

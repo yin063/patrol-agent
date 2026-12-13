@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from patrol_agent.edge_agent import build_query, suggest_actions
+from patrol_agent.edge_agent import advise, build_query, suggest_actions
 from patrol_agent.vector_store import MiniVectorStore
 
 FAKE_CHUNKS = [
@@ -80,3 +80,57 @@ def test_suggest_actions_accepts_real_store() -> None:
     assert isinstance(result, list)
     assert result  # 捞到了东西
     assert set(result) <= set(FAKE_CHUNKS)  # 而且捞的全是库里的原文
+
+
+# ---------- v2：advise（师傅开口说人话） ----------
+
+TWO_CHUNKS = ["片段A: 停泵泄压", "片段B: 检查滤网"]
+
+
+def test_advise_question_is_rich() -> None:
+    """给 LLM 的问题要带全案情：设备、指标、值、级别。"""
+
+    def fake_search(query: str, top_k: int = 3) -> list[str]:
+        return TWO_CHUNKS
+
+    received: dict[str, str] = {}
+
+    def fake_ask(question: str, context: str) -> str:
+        received["question"] = question
+        return "建议：先泄压。"
+
+    advise(make_ticket([alert("出口压力")]), fake_search, fake_ask)
+    q = received["question"]
+    assert "P-101" in q
+    assert "出口压力" in q
+    assert "1.9" in q
+    assert "高" in q
+
+
+def test_advise_context_joins_chunks_with_blank_line() -> None:
+    """手册片段用空行拼成 context，一段一块。"""
+
+    def fake_search(query: str, top_k: int = 3) -> list[str]:
+        return TWO_CHUNKS
+
+    received: dict[str, str] = {}
+
+    def fake_ask(question: str, context: str) -> str:
+        received["context"] = context
+        return "建议：先泄压。"
+
+    advise(make_ticket([alert("出口压力")]), fake_search, fake_ask)
+    assert received["context"] == "片段A: 停泵泄压\n\n片段B: 检查滤网"
+
+
+def test_advise_returns_ask_result() -> None:
+    """ask_fn 吐什么建议就交什么，边端 Agent 不加戏。"""
+
+    def fake_search(query: str, top_k: int = 3) -> list[str]:
+        return TWO_CHUNKS
+
+    assert (
+        advise(make_ticket([alert("出口压力")]), fake_search,
+               lambda question, context: "建议：先泄压。")
+        == "建议：先泄压。"
+    )
