@@ -20,7 +20,12 @@ def advise(ticket, search, ask_fn) -> str:
     metric = alert["metric"]
     value = alert["value"]
     level = alert["危险等级"]
-    question = f"设备【{device}】发生【{level}】级报警，指标【{metric}】当前值为【{value}】，应如何处置？"
+    question = (
+        f"设备【{device}】发生【{level}】级报警，"
+        f"指标【{metric}】当前值为【{value}】，"
+        f"应如何处置？"
+    )
+
     return ask_fn(question, context)
 
 
