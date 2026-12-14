@@ -78,7 +78,7 @@ if __name__ == "__main__":
     # ==========================================
     print("\n" + "="*20 + " 真线 开始 " + "="*20)
 
-    # 👇 导入你之前写好的 rag.py 里的组件（请根据你的实际包路径调整）
+    # 👇 导入 rag.py 里的组件
     from patrol_agent.rag import LLM_MODEL, build_messages, build_store, make_client
 
     print("正在连接本地 Ollama 并加载知识库（可能需要几秒钟）...")
@@ -87,10 +87,10 @@ if __name__ == "__main__":
 
     def real_ask(question: str, context: str) -> str:
         print("\n[real_ask] 准备发给大模型，正在等待 Qwen 思考...")
-        # 1. 组装 messages（用你之前写好的 build_messages）
+        # 1. 组装 messages
         messages = build_messages(question, context)
 
-        # 2. 发起流式或非流式请求（这里用非流式演示）
+        # 2. 发起流式或非流式请求
         response = client.chat.completions.create(
             model=LLM_MODEL,
             messages=messages,
@@ -98,7 +98,7 @@ if __name__ == "__main__":
         # 3. 返回真正的文本
         return response.choices[0].message.content
 
-    # 调用你的核心函数，这次传入的是真实的 store.search 和 real_ask
+    # 调用核心函数，传入真实的 store.search 和 real_ask
     real_answer = advise(ticket, store.search, real_ask)
 
     print("\n========= AI 专家真实处置建议 =========")
