@@ -1,8 +1,11 @@
+from pathlib import Path
 from typing import Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from patrol_agent.alerts import check_round
+from patrol_agent.edge_agent import advise
+from patrol_agent.rag import LLM_MODEL, build_messages, build_store, make_client
 from patrol_agent.telemetry import load_devices, simulate_round
 from patrol_agent.tickets import create_tickets
 
@@ -42,18 +45,60 @@ def build_graph(devices: list[dict], advise_fn: Callable[[dict], str]):
 
     return builder.compile()
 
-if __name__ == "__main__":
-    # 离线假师傅：只吃一张工单，吐一句建议
-    def fake_advise(ticket: dict) -> str:
-        return f"假建议：请检查 {ticket['device_id']}"
+def main() -> None:
+    # 1. 设备台账
+    PROJECT_ROOT = Path(__file__).resolve().parents[2]
+    DEVICES_PATH = PROJECT_ROOT / "data" / "devices.json"
+    devices = load_devices(str(DEVICES_PATH))
+    # 2. 真客户端 + 真向量库
+    client = make_client()
+    store = build_store(client)
 
-    # 1. 用假师傅跑图（离线验收）
-    devices = load_devices("data/devices.json")
-    graph = build_graph(devices, fake_advise)
+    # 3. 把 store 的检索包装成 advise 需要的 search(query, top_k) -> list[str]
+    def real_search(query: str, top_k: int = 3) -> list[str]:
+        if hasattr(store, "search_with_scores"):
+            hits = store.search_with_scores(query, top_k=top_k)
+            return [text for text, _score in hits]
+        return store.search(query, top_k=top_k)
+
+    # 4. 真 ask_fn：拼 messages，调 qwen2.5，返回纯 content
+    def real_ask(question: str, context: str) -> str:
+        messages = build_messages(question, context)
+        resp = client.chat.completions.create(
+            model=LLM_MODEL,
+            messages=messages,
+        )
+        return resp.choices[0].message.content
+
+    # 5. 适配成一参数 advise_fn(ticket)
+    def real_advise_one(ticket: dict) -> str:
+        return advise(ticket, real_search, real_ask)
+
+    # 6. 组图并一键执行
+    graph = build_graph(devices, real_advise_one)
     res = graph.invoke({})
-    print("工单数:", len(res["tickets"]))
-    print("建议数:", len(res["advice"]))
-    if res["advice"]:
-        print("第一条建议:", res["advice"][0])
-    else:
-        print("本轮无告警，无工单，无建议——这也是正确输出")
+
+    print("读数条数:", len(res.get("readings", [])))
+    print("告警条数:", len(res.get("alerts", [])))
+    print("工单数:", len(res.get("tickets", [])))
+    print("\n真实处置建议:")
+    for i, item in enumerate(res.get("advice", []), 1):
+        print(f"[{i}] {item}\n")
+
+if __name__ == "__main__":
+    main()
+
+    # # 离线假师傅：只吃一张工单，吐一句建议
+    # def fake_advise(ticket: dict) -> str:
+    #     return f"假建议：请检查 {ticket['device_id']}"
+
+    # # 1. 用假师傅跑图（离线验收）
+
+    # graph = build_graph(devices, fake_advise)
+    # res = graph.invoke({})
+    # print("工单数:", len(res["tickets"]))
+    # print("建议数:", len(res["advice"]))
+    # if res["advice"]:
+    #     print("第一条建议:", res["advice"][0])
+    # else:
+    #     print("本轮无告警，无工单，无建议——这也是正确输出")
