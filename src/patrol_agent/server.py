@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from openai import OpenAI
 from pydantic import BaseModel
 
+from patrol_agent.graph import build_graph
 from patrol_agent.rag import LLM_MODEL, ask, build_messages
 from patrol_agent.vector_store import MiniVectorStore
 
@@ -30,8 +31,8 @@ class AskRequest(BaseModel):
     top_k: int = 3
 
 
-def create_app(client: OpenAI, store: MiniVectorStore) -> FastAPI:
-
+def create_app(client: OpenAI, store: MiniVectorStore,
+               devices=None, advise_fn=None) -> FastAPI:
     app = FastAPI(title="patrol-agent")
 
     @app.post("/ask")
@@ -44,6 +45,12 @@ def create_app(client: OpenAI, store: MiniVectorStore) -> FastAPI:
             stream_answer(client, store, req.question, top_k=req.top_k),
             media_type="text/event-stream",
         )
+    if devices is not None and advise_fn is not None:
+        graph = build_graph(devices, advise_fn)
+
+        @app.post("/round")
+        def round_route() -> dict:
+            return graph.invoke({})
 
     return app
 
@@ -58,7 +65,7 @@ def stream_answer(
 ) -> Iterator[str]:
 
     hits = store.search_with_scores(question, top_k=top_k)
-    yield format_sources_event(hits)  # 班长需求：第一条事件先发依据
+    yield format_sources_event(hits)
     context = "\n\n".join(f"[资料{i}] {text}" for i, (text, _score) in enumerate(hits, 1))
     response = client.chat.completions.create(
         model=LLM_MODEL,
@@ -73,7 +80,6 @@ def stream_answer(
 
 
 def create_default_app() -> FastAPI:
-    """生产模式工厂：真连 Ollama、真灌三本手册（uvicorn 启动时才调用）。"""
     from patrol_agent.rag import build_store, make_client
 
     client = make_client()
