@@ -1,3 +1,6 @@
+from collections.abc import Callable
+
+
 def build_query(ticket) -> str:
     metric = ticket["alerts"][0]["metric"]
     return f"{metric}异常 处理"
@@ -28,7 +31,20 @@ def advise(ticket, search, ask_fn) -> str:
 
     return ask_fn(question, context)
 
-
+def advise_safe(ticket: dict, search: Callable, ask_fn: Callable) -> str:
+    try:
+        return advise(ticket, search, ask_fn)
+    except Exception as exc:
+        print(f"[降级触发] {type(exc).__name__}: {exc}")
+        device = ticket.get("device_id", "未知设备")
+        alerts = ticket.get("alerts") or []
+        alert = alerts[0] if alerts else {}
+        metric = alert.get("metric", "未知指标")
+        level = alert.get("危险等级") or ticket.get("level") or "未知"
+        return (
+            f"[降级模式：模型服务不可用] {device} {metric}告警（{level}级），"
+            "请按巡检手册对应小节检查处理，并尽快恢复模型服务"
+        )
 
 if __name__ == "__main__":
     # ==========================================

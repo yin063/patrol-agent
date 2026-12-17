@@ -81,7 +81,7 @@ def stream_answer(
 
 
 def create_default_app() -> FastAPI:
-    from patrol_agent.edge_agent import advise
+    from patrol_agent.edge_agent import advise_safe
     from patrol_agent.rag import build_store, make_client
     from patrol_agent.telemetry import load_devices
     PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -107,8 +107,12 @@ def create_default_app() -> FastAPI:
 
     # 5. 适配成一参数 advise_fn(ticket)
     def real_advise_one(ticket: dict) -> str:
-        return advise(ticket, real_search, real_ask)
+        return  advise_safe(ticket, real_search, real_ask)
 
 
-
-    return create_app(client, build_store(client),devices,real_advise_one)
+    return create_app(
+    client=client,
+    store=store,
+    devices=devices,
+    advise_fn=real_advise_one,
+)
