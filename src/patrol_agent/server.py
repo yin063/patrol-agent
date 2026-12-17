@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
@@ -80,7 +81,34 @@ def stream_answer(
 
 
 def create_default_app() -> FastAPI:
+    from patrol_agent.edge_agent import advise
     from patrol_agent.rag import build_store, make_client
-
+    from patrol_agent.telemetry import load_devices
+    PROJECT_ROOT = Path(__file__).resolve().parents[2]
+    DEVICES_PATH = PROJECT_ROOT / "data" / "devices.json"
+    devices = load_devices(str(DEVICES_PATH))
+    # 2. 真客户端 + 真向量库
     client = make_client()
-    return create_app(client, build_store(client))
+    store = build_store(client)
+    def real_search(query: str, top_k: int = 3) -> list[str]:
+        if hasattr(store, "search_with_scores"):
+            hits = store.search_with_scores(query, top_k=top_k)
+            return [text for text, _score in hits]
+        return store.search(query, top_k=top_k)
+
+    # 4. 真 ask_fn：拼 messages，调 qwen2.5，返回纯 content
+    def real_ask(question: str, context: str) -> str:
+        messages = build_messages(question, context)
+        resp = client.chat.completions.create(
+            model=LLM_MODEL,
+            messages=messages,
+        )
+        return resp.choices[0].message.content
+
+    # 5. 适配成一参数 advise_fn(ticket)
+    def real_advise_one(ticket: dict) -> str:
+        return advise(ticket, real_search, real_ask)
+
+
+
+    return create_app(client, build_store(client),devices,real_advise_one)

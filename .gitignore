@@ -7,3 +7,4 @@ models/
 data/raw/
 data/work_orders/
 dist/
+.agents/
