@@ -24,4 +24,4 @@ COPY docs/ ./docs/
 RUN uv sync --frozen
 
 
-CMD ["python", "-m", "pytest", "-q"]
+CMD ["uvicorn", "patrol_agent.server:create_default_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

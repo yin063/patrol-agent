@@ -7,6 +7,7 @@ RAG = Retrieval-Augmented Generation（检索增强生成）：
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from openai import OpenAI
@@ -14,7 +15,7 @@ from openai import OpenAI
 from patrol_agent.knowledge import load_chunks
 from patrol_agent.vector_store import MiniVectorStore
 
-BASE_URL = "http://localhost:11434/v1"
+BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 LLM_MODEL = "qwen2.5"
 EMBED_MODEL = "bge-m3"
 

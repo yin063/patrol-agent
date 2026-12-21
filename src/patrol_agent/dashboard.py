@@ -1,7 +1,9 @@
+import os
+
 import httpx
 import streamlit as st
 
-BASE = "http://localhost:8000"
+BASE = os.environ.get("PATROL_API_BASE", "http://localhost:8000")
 
 st.set_page_config(page_title="设备巡检智能体平台", layout="wide")
 st.title("设备巡检智能体平台")
