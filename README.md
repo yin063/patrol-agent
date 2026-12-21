@@ -1,28 +1,161 @@
 # patrol-agent
 
-边端巡检智能体：本地 LLM（Ollama qwen2.5:7b）+ Function Calling，面向化工/设备运维巡检场景。
+边端巡检智能体：本地 LLM（Ollama `qwen2.5`）+ 手册 RAG + LangGraph 流水线，面向化工 / 设备运维巡检场景。
+模型全部跑在本地，不依赖云端 API，适合边端服务器离线部署。
 
-## 功能（按阶段推进）
+## 工作流程
 
-- [x] 设备台账数据（20 台设备：泵/阀/压力表/温度传感器/气体检测仪）
-- [x] 巡检手册知识库（3 份）
-- [ ] 边端 Agent：工具调用（台账查询 / 仪表读数 / 工单生成）
-- [ ] 服务化（FastAPI）+ 手册 RAG
-- [ ] 云端编排（LangGraph 双层图）+ 评测集
+一轮巡检由 LangGraph 串联四个节点，数据在 `OverAllState` 中逐步传递：
+
+```
+设备台账 (data/devices.json)
+        │
+        ▼
+poll_readings ──► raise_alerts ──► create_orders ──► handle_orders
+  模拟一轮读数      按阈值判级        按设备合并工单      RAG 查手册 + LLM 给处置建议
+        │              │                │                  │
+    readings        alerts           tickets             advice
+```
+
+- **判级规则**（`alerts.py`）：读数 `>= max` 或 `<= min` 为「高」；落在 `0.9 × max ~ max` 区间为「中」。
+- **工单合并**（`tickets.py`）：同一设备的多条告警合并为一张工单，等级取最高。
+- **处置建议**（`edge_agent.py`）：根据工单首条告警拼检索词 → 向量库检索手册片段 → 连同问题交给 LLM。`search` 与 `ask_fn` 通过依赖注入传入，测试时可用假函数替代。
+- **降级模式**（`advise_safe`）：模型服务不可用时返回兜底提示，而不是让整轮巡检崩掉。
+
+手册问答（`rag.py`）是独立于巡检流水线的 RAG 链路：`bge-m3` 嵌入 → 余弦相似度检索 Top-K → 拼进系统提示词 → `qwen2.5` 生成「只依据资料」的回答，并返回命中的片段与相关度分数。
+
+## 功能状态
+
+- [x] 设备台账：20 台设备（离心泵 5 / 电动阀 4 / 压力表 4 / 温度传感器 4 / 气体检测仪 3）
+- [x] 巡检手册知识库：`docs/manuals/` 下 3 份 Markdown，按二级标题切块
+- [x] 手写向量库 `MiniVectorStore`（内存存储、余弦相似度，不依赖第三方向量库）
+- [x] 边端 Agent：告警判级、工单合并、基于手册的处置建议、模型不可用降级
+- [x] LangGraph 流水线：读数 → 告警 → 工单 → 建议一键执行
+- [x] FastAPI 服务：`/ask`、`/ask_stream`（SSE 流式）、`/round`
+- [x] Streamlit 看板：一键巡检、工单与建议展示、手册问答
+- [x] 告警历史 SQLite 落库模块（`history.py`，已测试；尚未接入 `/round` 主流程）
+- [x] Docker 镜像（uv 构建，启动即运行 API 服务）
+- [ ] 告警历史接入主流程并在看板展示趋势
+- [ ] 接入真实设备读数（当前为模拟）
+- [ ] 评测集与云端双层图编排
+
+## 环境要求
+
+- Python 3.12+，包管理使用 [uv](https://docs.astral.sh/uv/)
+- [Ollama](https://ollama.com/)，并拉取两个模型：
+
+```bash
+ollama pull qwen2.5     # 对话模型
+ollama pull bge-m3      # 嵌入模型（1024 维）
+```
+
+> 启动时会用 `bge-m3` 对全部手册片段做嵌入，首次启动视机器性能需要几秒到几十秒。
 
 ## 快速开始
 
 ```bash
+# 1. 安装依赖
 uv sync
+
+# 2. 跑测试与 lint（不连模型，全部离线）
 uv run pytest -q
 uv run ruff check .
+
+# 3. 确保 Ollama 已启动，然后跑一轮完整巡检
+uv run python -m patrol_agent.graph
+
+# 4. 直接问手册（可选传问题作为参数）
+uv run python -m patrol_agent.rag "离心泵轴承温度超过75度怎么处理？"
 ```
+
+`graph.py` 会打印本轮读数条数、告警条数、工单数以及每张工单对应的处置建议。
+
+## HTTP 服务
+
+```bash
+uv run uvicorn patrol_agent.server:create_default_app --factory --host 0.0.0.0 --port 8000
+```
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/ask` | 手册问答，一次性返回 `question / answer / sources` |
+| POST | `/ask_stream` | 手册问答，SSE 流式返回；首帧为 `sources`，随后逐段推送 `delta`，以 `[DONE]` 结束 |
+| POST | `/round` | 执行一轮巡检，返回 `readings / alerts / tickets / advice` |
+
+请求体示例：
+
+```bash
+# 手册问答
+curl -X POST http://localhost:8000/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question": "电动阀动作迟缓怎么处理？", "top_k": 3}'
+
+# 一轮巡检（本地模型推理较慢，耐心等待）
+curl -X POST http://localhost:8000/round
+```
+
+交互式接口文档：启动后访问 `http://localhost:8000/docs`。
+
+## Streamlit 看板
+
+先启动上面的 API 服务，再另开一个终端：
+
+```bash
+uv run streamlit run src/patrol_agent/dashboard.py
+```
+
+看板提供「一键巡检」（展示读数 / 告警 / 工单统计、工单详情、处置建议）和「手册问答」两个区域。后端地址默认 `http://localhost:8000`，可通过环境变量 `PATROL_API_BASE` 修改。
+
+## Docker
+
+```bash
+docker build -t patrol-agent .
+
+# 容器内的 localhost 不是宿主机，需要显式指向宿主机的 Ollama
+docker run --rm -p 8000:8000 \
+  -e OLLAMA_BASE_URL=http://host.docker.internal:11434/v1 \
+  patrol-agent
+```
+
+镜像只启动 API 服务；看板在本机运行并通过 `PATROL_API_BASE` 指向容器映射的端口即可。Linux 宿主机若不支持 `host.docker.internal`，可加 `--add-host=host.docker.internal:host-gateway`。
+
+## 配置
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama 的 OpenAI 兼容接口地址 |
+| `PATROL_API_BASE` | `http://localhost:8000` | 看板访问的后端地址 |
+
+对话模型（`qwen2.5`）与嵌入模型（`bge-m3`）目前写死在 `rag.py` 顶部，需要更换时直接修改 `LLM_MODEL` / `EMBED_MODEL`。
 
 ## 项目结构
 
 ```
-data/devices.json        设备台账（20 台）
-docs/manuals/            巡检手册（RAG 语料）
-src/patrol_agent/        源码
-tests/                   测试
+patrol-agent/
+├── data/
+│   ├── devices.json          设备台账（20 台，含各指标上下限）
+│   └── patrol_demo.db        告警历史库（运行时生成，不入库）
+├── docs/manuals/             巡检手册（离心泵 / 电动阀 / 气体检测仪），RAG 语料
+├── src/patrol_agent/
+│   ├── telemetry.py          加载台账、模拟一轮读数
+│   ├── alerts.py             读数判级
+│   ├── tickets.py            按设备合并工单
+│   ├── edge_agent.py         检索手册 + LLM 生成处置建议，含降级
+│   ├── knowledge.py          手册 Markdown 切块
+│   ├── vector_store.py       MiniVectorStore（余弦相似度检索）
+│   ├── rag.py                RAG 问答、Ollama 客户端、提示词
+│   ├── graph.py              LangGraph 巡检流水线
+│   ├── history.py            告警历史 SQLite 落库与统计
+│   ├── server.py             FastAPI 服务
+│   └── dashboard.py          Streamlit 看板
+├── tests/                    14 个测试文件，覆盖各模块（离线，不依赖模型）
+├── Dockerfile
+└── pyproject.toml
 ```
+
+## 已知限制
+
+- 读数由 `uniform(min, max)` 模拟生成，「高」级告警只在取整后恰好触边时出现，演示中大部分是「中」级告警；接入真实数据源后需按现场情况调整阈值。
+- 处置建议依赖的 `search` / `ask_fn` 是通过参数注入的普通函数，尚未使用 LLM 原生的 Function Calling。
+- 向量库为内存实现，每次启动重新嵌入全部手册；语料变大后建议换成持久化向量库。
+- `/round` 的耗时主要在本地模型推理，工单越多越慢，看板已将超时设为 600 秒。
