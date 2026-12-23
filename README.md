@@ -33,10 +33,11 @@ poll_readings ──► raise_alerts ──► create_orders ──► handle_or
 - [x] LangGraph 流水线：读数 → 告警 → 工单 → 建议一键执行
 - [x] FastAPI 服务：`/ask`、`/ask_stream`（SSE 流式）、`/round`
 - [x] Streamlit 看板：一键巡检、工单与建议展示、手册问答
-- [x] 告警历史 SQLite 落库模块（`history.py`，已测试；尚未接入 `/round` 主流程）
+- [x] 告警历史 SQLite 落库模块（`history.py`）
 - [x] Docker 镜像（uv 构建，启动即运行 API 服务）
 - [x] 评测集：20 题，Hit@1=90%、Hit@3=100%（bge-m3 + 余弦相似度） 
-- [ ] 告警历史接入主流程并在看板展示趋势
+- [x] 告警历史接入主流程：每轮 `/round` 自动落库，处置建议带上该设备累计告警数
+- [ ] 看板展示告警趋势
 - [ ] 接入真实设备读数（当前为模拟）
 - [ ] 云端双层图编排
 
@@ -75,6 +76,7 @@ uv run python -m patrol_agent.rag "离心泵轴承温度超过75度怎么处理�
 
 ```bash
 uv run uvicorn patrol_agent.server:create_default_app --factory --host 0.0.0.0 --port 8000
+uv run streamlit run src/patrol_agent/dashboard.py
 ```
 
 | 方法 | 路径 | 说明 |
@@ -135,7 +137,7 @@ docker run --rm -p 8000:8000 \
 patrol-agent/
 ├── data/
 │   ├── devices.json          设备台账（20 台，含各指标上下限）
-│   └── patrol_demo.db        告警历史库（运行时生成，不入库）
+│   └── patrol.db             告警历史库（运行时生成，不入库）
 ├── docs/manuals/             巡检手册（离心泵 / 电动阀 / 气体检测仪），RAG 语料
 ├── src/patrol_agent/
 │   ├── telemetry.py          加载台账、模拟一轮读数

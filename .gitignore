@@ -9,3 +9,4 @@ data/work_orders/
 dist/
 .agents/
 data/*.db
+.idea/

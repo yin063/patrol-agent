@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def init_db(path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(path))
+    conn = sqlite3.connect(str(path), check_same_thread=False)
     conn.execute('''CREATE TABLE IF NOT EXISTS alerts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         device_id TEXT, metric TEXT, level TEXT, value REAL, timestamp TEXT
