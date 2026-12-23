@@ -28,6 +28,9 @@ def advise(ticket, search, ask_fn) -> str:
         f"指标【{metric}】当前值为【{value}】，"
         f"应如何处置？"
     )
+    history_count = ticket.get("history_count")
+    if history_count is not None:
+        question += f"该设备历史累计告警 {history_count} 条（含本次）。"
 
     return ask_fn(question, context)
 

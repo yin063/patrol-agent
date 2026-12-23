@@ -17,7 +17,7 @@ class OverAllState(TypedDict):
     advice: list[str]
 
 
-def build_graph(devices: list[dict], advise_fn: Callable[[dict], str]):
+def build_graph(devices: list[dict], advise_fn: Callable[[dict], str],conn=None):
     def poll_readings(state: OverAllState) -> dict:
         return {"readings": simulate_round(devices)}
 
@@ -30,17 +30,31 @@ def build_graph(devices: list[dict], advise_fn: Callable[[dict], str]):
     def handle_orders(state: OverAllState) -> dict:
         return {"advice": [advise_fn(ticket) for ticket in state["tickets"]]}
 
+    def remember(state: OverAllState) -> dict:
+        if conn is not None:
+            from patrol_agent.history import count_alerts, record_round
+            record_round(conn, state["alerts"])
+            new_tickets = []
+            for ticket in state["tickets"]:
+                new_ticket = dict(ticket)
+                new_ticket["history_count"] = count_alerts(conn, ticket["device_id"])
+                new_tickets.append(new_ticket)
+            return {"tickets": new_tickets}
+        return {}
+
     builder = StateGraph(state_schema=OverAllState)
 
     builder.add_node("poll_readings", poll_readings)
     builder.add_node("raise_alerts", raise_alerts)
     builder.add_node("create_orders", create_orders)
     builder.add_node("handle_orders", handle_orders)
+    builder.add_node("remember", remember)
 
     builder.add_edge(START, "poll_readings")
     builder.add_edge("poll_readings", "raise_alerts")
     builder.add_edge("raise_alerts", "create_orders")
-    builder.add_edge("create_orders", "handle_orders")
+    builder.add_edge("create_orders", "remember")
+    builder.add_edge("remember", "handle_orders")
     builder.add_edge("handle_orders", END)
 
     return builder.compile()

@@ -21,6 +21,7 @@ from openai import OpenAI
 from pydantic import BaseModel
 
 from patrol_agent.graph import build_graph
+from patrol_agent.history import init_db
 from patrol_agent.rag import LLM_MODEL, ask, build_messages
 from patrol_agent.vector_store import MiniVectorStore
 
@@ -33,7 +34,7 @@ class AskRequest(BaseModel):
 
 
 def create_app(client: OpenAI, store: MiniVectorStore,
-               devices=None, advise_fn=None) -> FastAPI:
+               devices=None, advise_fn=None, conn=None) -> FastAPI:
     app = FastAPI(title="patrol-agent")
 
     @app.post("/ask")
@@ -47,7 +48,7 @@ def create_app(client: OpenAI, store: MiniVectorStore,
             media_type="text/event-stream",
         )
     if devices is not None and advise_fn is not None:
-        graph = build_graph(devices, advise_fn)
+        graph = build_graph(devices, advise_fn, conn=conn)
 
         @app.post("/round")
         def round_route() -> dict:
@@ -86,6 +87,8 @@ def create_default_app() -> FastAPI:
     from patrol_agent.telemetry import load_devices
     PROJECT_ROOT = Path(__file__).resolve().parents[2]
     DEVICES_PATH = PROJECT_ROOT / "data" / "devices.json"
+    DB_PATH = PROJECT_ROOT / "data" / "patrol.db"
+    conn = init_db(DB_PATH)
     devices = load_devices(str(DEVICES_PATH))
     # 2. 真客户端 + 真向量库
     client = make_client()
@@ -107,12 +110,13 @@ def create_default_app() -> FastAPI:
 
     # 5. 适配成一参数 advise_fn(ticket)
     def real_advise_one(ticket: dict) -> str:
-        return  advise_safe(ticket, real_search, real_ask)
+        return advise_safe(ticket, real_search, real_ask)
 
 
     return create_app(
-    client=client,
-    store=store,
-    devices=devices,
-    advise_fn=real_advise_one,
+        client=client,
+        store=store,
+        devices=devices,
+        advise_fn=real_advise_one,
+        conn=conn
 )
