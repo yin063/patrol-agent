@@ -1,5 +1,6 @@
 from patrol_agent.evaluate import run_eval
 
+
 class FakeStore:
     """假向量库：问题里带"泵"就返回泵的手册块，否则返回阀门的上报规则块。"""
 

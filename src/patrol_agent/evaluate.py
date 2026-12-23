@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+
 def run_eval(store, eval_set: list[dict], top_k: int = 3) -> dict:
     missed: list[dict] = []
     hit_count = 0
@@ -15,7 +16,7 @@ def run_eval(store, eval_set: list[dict], top_k: int = 3) -> dict:
     return {"hit_rate": hit_count / total if total else 0.0, "missed": missed}
 
 if __name__ == "__main__":
-    from patrol_agent.rag import make_client, build_store
+    from patrol_agent.rag import build_store, make_client
 
     client = make_client()
     store = build_store(client)
