@@ -12,6 +12,7 @@ SSE（Server-Sent Events）是服务器往浏览器单向推文本流的标准�
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -80,14 +81,22 @@ def stream_answer(
             yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
     yield "data: [DONE]\n\n"
 
+def db_path() -> Path:
+    """返回数据库文件路径，优先使用环境变量 PATROL_DB_PATH,否则使用默认路径 data/patrol.db"""
+    env_path = os.getenv("PATROL_DB_PATH")
+    if env_path:
+        return Path(env_path)
+    return Path(__file__).resolve().parents[2] / "data" / "patrol.db"
+
 
 def create_default_app() -> FastAPI:
     from patrol_agent.edge_agent import advise_safe
     from patrol_agent.rag import build_store, make_client
     from patrol_agent.telemetry import load_devices
+
     PROJECT_ROOT = Path(__file__).resolve().parents[2]
     DEVICES_PATH = PROJECT_ROOT / "data" / "devices.json"
-    DB_PATH = PROJECT_ROOT / "data" / "patrol.db"
+    DB_PATH = db_path()
     conn = init_db(DB_PATH)
     devices = load_devices(str(DEVICES_PATH))
     # 2. 真客户端 + 真向量库

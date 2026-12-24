@@ -37,6 +37,7 @@ poll_readings ──► raise_alerts ──► create_orders ──► handle_or
 - [x] Docker 镜像（uv 构建，启动即运行 API 服务）
 - [x] 评测集：20 题，Hit@1=90%、Hit@3=100%（bge-m3 + 余弦相似度） 
 - [x] 告警历史接入主流程：每轮 `/round` 自动落库，处置建议带上该设备累计告警数
+- [x] 容器数据卷：告警历史保存到宿主机目录，容器重建后保留
 - [ ] 看板展示告警趋势
 - [ ] 接入真实设备读数（当前为模拟）
 - [ ] 云端双层图编排
@@ -114,13 +115,19 @@ uv run streamlit run src/patrol_agent/dashboard.py
 ```bash
 docker build -t patrol-agent .
 
+mkdir -p ~/patrol-data   # 告警历史在宿主机上的存放位置
+
 # 容器内的 localhost 不是宿主机，需要显式指向宿主机的 Ollama
 docker run --rm -p 8000:8000 \
+  -v ~/patrol-data:/data \
+  -e PATROL_DB_PATH=/data/patrol.db \
   -e OLLAMA_BASE_URL=http://host.docker.internal:11434/v1 \
   patrol-agent
 ```
 
 镜像只启动 API 服务；看板在本机运行并通过 `PATROL_API_BASE` 指向容器映射的端口即可。Linux 宿主机若不支持 `host.docker.internal`，可加 `--add-host=host.docker.internal:host-gateway`。
+
+告警历史库默认写在容器内的 `data/patrol.db`，容器删除后会随之丢失。上面的 `-v` 把宿主机目录挂到容器的 `/data`，再用 `PATROL_DB_PATH` 让服务把数据库写到那里，巡检历史在容器重建后得以保留。不要把宿主机目录挂到 `/app/data`：那里存放着镜像自带的 `devices.json`，挂载会把它挡住，服务启动时将找不到设备台账。
 
 ## 配置
 
@@ -128,6 +135,7 @@ docker run --rm -p 8000:8000 \
 | --- | --- | --- |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama 的 OpenAI 兼容接口地址 |
 | `PATROL_API_BASE` | `http://localhost:8000` | 看板访问的后端地址 |
+| `PATROL_DB_PATH` | 项目目录下的 `data/patrol.db` | 告警历史数据库文件的位置，容器中指向挂载目录 |
 
 对话模型（`qwen2.5`）与嵌入模型（`bge-m3`）目前写死在 `rag.py` 顶部，需要更换时直接修改 `LLM_MODEL` / `EMBED_MODEL`。
 
@@ -151,7 +159,7 @@ patrol-agent/
 │   ├── history.py            告警历史 SQLite 落库与统计
 │   ├── server.py             FastAPI 服务
 │   └── dashboard.py          Streamlit 看板
-├── tests/                    14 个测试文件，覆盖各模块（离线，不依赖模型）
+├── tests/                    16 个测试文件，覆盖各模块（离线，不依赖模型）
 ├── Dockerfile
 └── pyproject.toml
 ```
