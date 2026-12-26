@@ -38,6 +38,8 @@ poll_readings ──► raise_alerts ──► create_orders ──► handle_or
 - [x] 评测集：20 题，Hit@1=90%、Hit@3=100%（bge-m3 + 余弦相似度） 
 - [x] 告警历史接入主流程：每轮 `/round` 自动落库，处置建议带上该设备累计告警数
 - [x] 容器数据卷：告警历史保存到宿主机目录，容器重建后保留
+- [x] 工具调用模块（`agent_tools.py`）：LLM 通过 Function Calling 自主调用「查手册 / 查历史」工具，手册资料由代码保证必查，附离线验收测试与本地演示脚本
+- [ ] 工具调用接入 `/round` 主流程（当前主流程的处置建议仍由 `edge_agent.py` 生成）
 - [ ] 看板展示告警趋势
 - [ ] 接入真实设备读数（当前为模拟）
 - [ ] 云端双层图编排
@@ -152,6 +154,7 @@ patrol-agent/
 │   ├── alerts.py             读数判级
 │   ├── tickets.py            按设备合并工单
 │   ├── edge_agent.py         检索手册 + LLM 生成处置建议，含降级
+│   ├── agent_tools.py         工具调用：LLM 自主查手册 / 查历史（含本地演示）
 │   ├── knowledge.py          手册 Markdown 切块
 │   ├── vector_store.py       MiniVectorStore（余弦相似度检索）
 │   ├── rag.py                RAG 问答、Ollama 客户端、提示词
@@ -159,7 +162,7 @@ patrol-agent/
 │   ├── history.py            告警历史 SQLite 落库与统计
 │   ├── server.py             FastAPI 服务
 │   └── dashboard.py          Streamlit 看板
-├── tests/                    16 个测试文件，覆盖各模块（离线，不依赖模型）
+├── tests/                    19 个测试文件，覆盖各模块（离线，不依赖模型）
 ├── Dockerfile
 └── pyproject.toml
 ```
@@ -167,7 +170,7 @@ patrol-agent/
 ## 已知限制
 
 - 读数由 `uniform(min, max)` 模拟生成，「高」级告警只在取整后恰好触边时出现，演示中大部分是「中」级告警；接入真实数据源后需按现场情况调整阈值。
-- 处置建议依赖的 `search` / `ask_fn` 是通过参数注入的普通函数，尚未使用 LLM 原生的 Function Calling。
+- `/round` 主流程的处置建议仍由 `edge_agent.py` 生成；`agent_tools.py` 的工具调用（Function Calling）目前只有本地演示，尚未接入主流程。
 - 向量库为内存实现，每次启动重新嵌入全部手册；语料变大后建议换成持久化向量库。
 - `/round` 的耗时主要在本地模型推理，工单越多越慢，看板已将超时设为 600 秒。
 - 语料仅 9 个小节，命中率数字的区分度有限。
