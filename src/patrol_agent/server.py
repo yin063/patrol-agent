@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -21,8 +21,9 @@ from fastapi.responses import StreamingResponse
 from openai import OpenAI
 from pydantic import BaseModel
 
+from patrol_agent.agent_tools import advise_with_tools_safe, make_call_model
 from patrol_agent.graph import build_graph
-from patrol_agent.history import init_db
+from patrol_agent.history import count_alerts, init_db
 from patrol_agent.rag import LLM_MODEL, ask, build_messages
 from patrol_agent.vector_store import MiniVectorStore
 
@@ -89,8 +90,36 @@ def db_path() -> Path:
     return Path(__file__).resolve().parents[2] / "data" / "patrol.db"
 
 
+def make_advise_fn(client: OpenAI, store: MiniVectorStore, conn) -> Callable[[dict], str]:
+    """装配 /round 用的处置函数：返回的函数只收一张工单、吐一句建议。
+
+    分工和本地演示一致：手册由代码必查，查不查历史由模型决定，出错退回兜底文案。
+    client、store、conn 都由外面注入，所以测试可以传假的 client 和内存库。
+    """
+    def real_search(query: str, top_k: int = 3) -> list[str]:
+        if hasattr(store, "search_with_scores"):
+            hits = store.search_with_scores(query, top_k=top_k)
+            return [text for text, _score in hits]
+        return store.search(query, top_k=top_k)
+
+    def count_history(device_id: str, metric: str | None = None) -> int:
+        return count_alerts(conn, device_id, metric)
+
+    call_model = make_call_model(client)
+
+    def traced_call_model(messages):
+        reply = call_model(messages)
+        for call in reply["tool_calls"]:
+            print(f"[模型点工具] {call['name']} {call['arguments']}")
+        return reply
+
+    def real_advise_one(ticket: dict) -> str:
+        return advise_with_tools_safe(ticket, real_search, count_history, traced_call_model)
+
+    return real_advise_one
+
+
 def create_default_app() -> FastAPI:
-    from patrol_agent.edge_agent import advise_safe
     from patrol_agent.rag import build_store, make_client
     from patrol_agent.telemetry import load_devices
 
@@ -102,30 +131,11 @@ def create_default_app() -> FastAPI:
     # 2. 真客户端 + 真向量库
     client = make_client()
     store = build_store(client)
-    def real_search(query: str, top_k: int = 3) -> list[str]:
-        if hasattr(store, "search_with_scores"):
-            hits = store.search_with_scores(query, top_k=top_k)
-            return [text for text, _score in hits]
-        return store.search(query, top_k=top_k)
-
-    # 4. 真 ask_fn：拼 messages，调 qwen2.5，返回纯 content
-    def real_ask(question: str, context: str) -> str:
-        messages = build_messages(question, context)
-        resp = client.chat.completions.create(
-            model=LLM_MODEL,
-            messages=messages,
-        )
-        return resp.choices[0].message.content
-
-    # 5. 适配成一参数 advise_fn(ticket)
-    def real_advise_one(ticket: dict) -> str:
-        return advise_safe(ticket, real_search, real_ask)
-
 
     return create_app(
         client=client,
         store=store,
         devices=devices,
-        advise_fn=real_advise_one,
+        advise_fn=make_advise_fn(client, store, conn),
         conn=conn
-)
+    )

@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
+from patrol_agent.edge_agent import fallback_advice
+
 AGENT_SYSTEM_PROMPT = (
     "你是工厂设备巡检专家。收到工单后，先判断还需要哪些信息："
     "手册资料已随工单附上；需要更具体的段落时，再用 search_manual 查巡检手册；"
@@ -187,6 +189,19 @@ def advise_with_tools(
         question += f"\n\n指标【{alert['metric']}】的手册资料：\n{context}"
     tools = make_tools(search, count_history)
     return run_agent(ticket, call_model, tools, question=question)
+
+
+def advise_with_tools_safe(
+    ticket: dict, search: Callable, count_history: Callable, call_model: Callable
+) -> str:
+    try:
+        return advise_with_tools(ticket, search, count_history, call_model)
+    except Exception as exc:
+        print(f"[降级触发] {type(exc).__name__}: {exc}")
+        return fallback_advice(ticket)
+
+
+
 
 
 if __name__ == "__main__":

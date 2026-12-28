@@ -5,22 +5,23 @@
 
 ## 工作流程
 
-一轮巡检由 LangGraph 串联四个节点，数据在 `OverAllState` 中逐步传递：
+一轮巡检由 LangGraph 串联五个节点，数据在 `OverAllState` 中逐步传递：
 
 ```
 设备台账 (data/devices.json)
         │
         ▼
-poll_readings ──► raise_alerts ──► create_orders ──► handle_orders
-  模拟一轮读数      按阈值判级        按设备合并工单      RAG 查手册 + LLM 给处置建议
-        │              │                │                  │
-    readings        alerts           tickets             advice
+poll_readings ──► raise_alerts ──► create_orders ──► remember ──► handle_orders
+  模拟一轮读数      按阈值判级        按设备合并工单     告警落库     工具调用给出处置建议
+        │              │                │                │                │
+    readings        alerts           tickets      tickets（带累计告警数）  advice
 ```
 
 - **判级规则**（`alerts.py`）：读数 `>= max` 或 `<= min` 为「高」；落在 `0.9 × max ~ max` 区间为「中」。
 - **工单合并**（`tickets.py`）：同一设备的多条告警合并为一张工单，等级取最高。
-- **处置建议**（`edge_agent.py`）：根据工单首条告警拼检索词 → 向量库检索手册片段 → 连同问题交给 LLM。`search` 与 `ask_fn` 通过依赖注入传入，测试时可用假函数替代。
-- **降级模式**（`advise_safe`）：模型服务不可用时返回兜底提示，而不是让整轮巡检崩掉。
+- **告警历史**（`history.py`）：`remember` 节点先把本轮告警写入 SQLite，再给每张工单加上该设备的累计告警数 `history_count`（含本次）。
+- **处置建议**（`agent_tools.py`）：代码先按工单里的每个指标检索手册，把片段附在工单后面；LLM 再通过 Function Calling 自主查询该指标的历史告警次数，最后依据手册原文写出建议。检索函数、历史查询和模型调用都通过依赖注入传入，测试时可用假函数替代。
+- **降级模式**（`advise_with_tools_safe`）：模型服务不可用、模型反复调用工具停不下来，或工具本身出错时，返回兜底提示，而不是让整轮巡检崩掉。
 
 手册问答（`rag.py`）是独立于巡检流水线的 RAG 链路：`bge-m3` 嵌入 → 余弦相似度检索 Top-K → 拼进系统提示词 → `qwen2.5` 生成「只依据资料」的回答，并返回命中的片段与相关度分数。
 
@@ -39,7 +40,7 @@ poll_readings ──► raise_alerts ──► create_orders ──► handle_or
 - [x] 告警历史接入主流程：每轮 `/round` 自动落库，处置建议带上该设备累计告警数
 - [x] 容器数据卷：告警历史保存到宿主机目录，容器重建后保留
 - [x] 工具调用模块（`agent_tools.py`）：LLM 通过 Function Calling 自主调用「查手册 / 查历史」工具，手册资料由代码保证必查，附离线验收测试与本地演示脚本
-- [ ] 工具调用接入 `/round` 主流程（当前主流程的处置建议仍由 `edge_agent.py` 生成）
+- [x] 工具调用接入 `/round` 主流程：`/round` 的处置建议改由工具调用生成，出错时降级为兜底提示
 - [ ] 看板展示告警趋势
 - [ ] 接入真实设备读数（当前为模拟）
 - [ ] 云端双层图编排
@@ -153,16 +154,16 @@ patrol-agent/
 │   ├── telemetry.py          加载台账、模拟一轮读数
 │   ├── alerts.py             读数判级
 │   ├── tickets.py            按设备合并工单
-│   ├── edge_agent.py         检索手册 + LLM 生成处置建议，含降级
-│   ├── agent_tools.py         工具调用：LLM 自主查手册 / 查历史（含本地演示）
+│   ├── edge_agent.py         旧版单路处置建议与兜底文案（本地演示用）
+│   ├── agent_tools.py        工具调用版处置建议（`/round` 在用），含降级
 │   ├── knowledge.py          手册 Markdown 切块
 │   ├── vector_store.py       MiniVectorStore（余弦相似度检索）
 │   ├── rag.py                RAG 问答、Ollama 客户端、提示词
 │   ├── graph.py              LangGraph 巡检流水线
 │   ├── history.py            告警历史 SQLite 落库与统计
-│   ├── server.py             FastAPI 服务
+│   ├── server.py             FastAPI 服务；`make_advise_fn` 装配处置函数
 │   └── dashboard.py          Streamlit 看板
-├── tests/                    19 个测试文件，覆盖各模块（离线，不依赖模型）
+├── tests/                    20 个测试文件，覆盖各模块（离线，不依赖模型）
 ├── Dockerfile
 └── pyproject.toml
 ```
@@ -170,7 +171,8 @@ patrol-agent/
 ## 已知限制
 
 - 读数由 `uniform(min, max)` 模拟生成，「高」级告警只在取整后恰好触边时出现，演示中大部分是「中」级告警；接入真实数据源后需按现场情况调整阈值。
-- `/round` 主流程的处置建议仍由 `edge_agent.py` 生成；`agent_tools.py` 的工具调用（Function Calling）目前只有本地演示，尚未接入主流程。
+- LLM 是否调用「查历史」工具依赖提示词约束，目前只在本地演示和少量真机运行中验证过，尚未做多次重复评测。
+- 巡检手册暂缺「出口压力偏高」的处置条目，出口压力超上限时，建议只能参考相近条目。
 - 向量库为内存实现，每次启动重新嵌入全部手册；语料变大后建议换成持久化向量库。
 - `/round` 的耗时主要在本地模型推理，工单越多越慢，看板已将超时设为 600 秒。
 - 语料仅 9 个小节，命中率数字的区分度有限。
