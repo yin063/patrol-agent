@@ -5,7 +5,7 @@
 
 ## 工作流程
 
-一轮巡检由 LangGraph 串联五个节点，数据在 `OverAllState` 中逐步传递：
+一轮巡检由 LangGraph 串联五个节点（传入检查点器时再加上 `await_review`），数据在 `OverAllState` 中逐步传递：
 
 ```
 设备台账 (data/devices.json)
@@ -15,6 +15,10 @@ poll_readings ──► raise_alerts ──► create_orders ──► remember 
   模拟一轮读数      按阈值判级        按设备合并工单     告警落库     工具调用给出处置建议
         │              │                │                │                │
     readings        alerts           tickets      tickets（带累计告警数）  advice
+                                                                           │
+                                                   没有高等级工单 ─────────┴─► 结束
+                                                   有高等级工单 ─► await_review ─► 结束
+                                                              （停下，等班长确认）
 ```
 
 - **判级规则**（`alerts.py`）：读数 `>= max` 或 `<= min` 为「高」；落在 `0.9 × max ~ max` 区间为「中」。
@@ -22,6 +26,7 @@ poll_readings ──► raise_alerts ──► create_orders ──► remember 
 - **告警历史**（`history.py`）：`remember` 节点先把本轮告警写入 SQLite，再给每张工单加上该设备的累计告警数 `history_count`（含本次）。
 - **处置建议**（`agent_tools.py`）：代码先按工单里的每个指标检索手册，把片段附在工单后面；LLM 再通过 Function Calling 自主查询该指标的历史告警次数，最后依据手册原文写出建议。检索函数、历史查询和模型调用都通过依赖注入传入，测试时可用假函数替代。
 - **降级模式**（`advise_with_tools_safe`）：模型服务不可用、模型反复调用工具停不下来，或工具本身出错时，返回兜底提示，而不是让整轮巡检崩掉。
+- **人工确认**（`needs_review` / `await_review`）：`handle_orders` 跑完后，条件边 `needs_review` 检查本轮是否有等级为「高」的工单。有，流程进入 `await_review` 并停在 `interrupt` 处，等班长通过 `POST /round/review` 提交决定：确认的工单标 `review: "已确认"`；驳回的工单标 `review: "已驳回"`，对应建议被撤下；决定表里没提到的工单按驳回处理。没有高等级工单时直接结束。这条分支只在传入检查点器时才会建立。
 
 手册问答（`rag.py`）是独立于巡检流水线的 RAG 链路：`bge-m3` 嵌入 → 余弦相似度检索 Top-K → 拼进系统提示词 → `qwen2.5` 生成「只依据资料」的回答，并返回命中的片段与相关度分数。
 
@@ -31,8 +36,8 @@ poll_readings ──► raise_alerts ──► create_orders ──► remember 
 - [x] 巡检手册知识库：`docs/manuals/` 下 3 份 Markdown，按二级标题切块
 - [x] 手写向量库 `MiniVectorStore`（内存存储、余弦相似度，不依赖第三方向量库）
 - [x] 边端 Agent：告警判级、工单合并、基于手册的处置建议、模型不可用降级
-- [x] LangGraph 流水线：读数 → 告警 → 工单 → 建议一键执行
-- [x] FastAPI 服务：`/ask`、`/ask_stream`（SSE 流式）、`/round`
+- [x] LangGraph 流水线：读数 → 告警 → 工单 → 告警落库 → 建议一键执行
+- [x] FastAPI 服务：`/ask`、`/ask_stream`（SSE 流式）、`/round`、`/round/review`
 - [x] Streamlit 看板：一键巡检、工单与建议展示、手册问答
 - [x] 告警历史 SQLite 落库模块（`history.py`）
 - [x] Docker 镜像（uv 构建，启动即运行 API 服务）
@@ -41,6 +46,8 @@ poll_readings ──► raise_alerts ──► create_orders ──► remember 
 - [x] 容器数据卷：告警历史保存到宿主机目录，容器重建后保留
 - [x] 工具调用模块（`agent_tools.py`）：LLM 通过 Function Calling 自主调用「查手册 / 查历史」工具，手册资料由代码保证必查，附离线验收测试与本地演示脚本
 - [x] 工具调用接入 `/round` 主流程：`/round` 的处置建议改由工具调用生成，出错时降级为兜底提示
+- [x] 人工确认：高等级工单的处置建议先停下等待确认，`/round/review` 提交决定后流程继续；确认、驳回、编号错误、重复提交均有接口测试
+- [ ] 看板支持人工确认（当前只能通过接口提交决定）
 - [ ] 看板展示告警趋势
 - [ ] 接入真实设备读数（当前为模拟）
 - [ ] 云端双层图编排
@@ -87,7 +94,8 @@ uv run streamlit run src/patrol_agent/dashboard.py
 | --- | --- | --- |
 | POST | `/ask` | 手册问答，一次性返回 `question / answer / sources` |
 | POST | `/ask_stream` | 手册问答，SSE 流式返回；首帧为 `sources`，随后逐段推送 `delta`，以 `[DONE]` 结束 |
-| POST | `/round` | 执行一轮巡检，返回 `readings / alerts / tickets / advice` |
+| POST | `/round` | 执行一轮巡检，返回 `readings / alerts / tickets / advice`；有「高」级工单时停下等待确认，额外返回 `status / thread_id / pending` |
+| POST | `/round/review` | 提交班长的决定 `{thread_id, decisions}`，唤醒等待确认的那一轮并返回最终结果；该轮不在等待中时返回 409 |
 
 请求体示例：
 
@@ -99,6 +107,11 @@ curl -X POST http://localhost:8000/ask \
 
 # 一轮巡检（本地模型推理较慢，耐心等待）
 curl -X POST http://localhost:8000/round
+
+# 提交班长的决定：thread_id 取自上一步的返回；approve 为确认，reject 为驳回
+curl -X POST http://localhost:8000/round/review \
+  -H "Content-Type: application/json" \
+  -d '{"thread_id": "<thread_id>", "decisions": {"P-101": "approve"}}'
 ```
 
 交互式接口文档：启动后访问 `http://localhost:8000/docs`。
@@ -159,11 +172,11 @@ patrol-agent/
 │   ├── knowledge.py          手册 Markdown 切块
 │   ├── vector_store.py       MiniVectorStore（余弦相似度检索）
 │   ├── rag.py                RAG 问答、Ollama 客户端、提示词
-│   ├── graph.py              LangGraph 巡检流水线
+│   ├── graph.py              LangGraph 巡检流水线（含人工确认分支）
 │   ├── history.py            告警历史 SQLite 落库与统计
-│   ├── server.py             FastAPI 服务；`make_advise_fn` 装配处置函数
+│   ├── server.py             FastAPI 服务（`/ask`、`/round`、`/round/review`）；`make_advise_fn` 装配处置函数
 │   └── dashboard.py          Streamlit 看板
-├── tests/                    20 个测试文件，覆盖各模块（离线，不依赖模型）
+├── tests/                    22 个测试文件，覆盖各模块（离线，不依赖模型）
 ├── Dockerfile
 └── pyproject.toml
 ```
@@ -176,3 +189,5 @@ patrol-agent/
 - 向量库为内存实现，每次启动重新嵌入全部手册；语料变大后建议换成持久化向量库。
 - `/round` 的耗时主要在本地模型推理，工单越多越慢，看板已将超时设为 600 秒。
 - 语料仅 9 个小节，命中率数字的区分度有限。
+- 等待确认的状态保存在内存检查点器（`InMemorySaver`）里，服务重启后未确认的工单会丢失，此时提交决定返回 409。
+- 看板只读取 `readings / alerts / tickets / advice`。流程停下等待确认时，看板仍会把建议完整显示出来，不提示哪些工单待确认，也没有确认或驳回按钮，目前只能通过 `/round/review` 接口提交决定。

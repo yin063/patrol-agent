@@ -15,11 +15,14 @@ import json
 import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from uuid import uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 from openai import OpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from patrol_agent.agent_tools import advise_with_tools_safe, make_call_model
 from patrol_agent.graph import build_graph
@@ -35,8 +38,21 @@ class AskRequest(BaseModel):
     top_k: int = 3
 
 
+class ReviewRequest(BaseModel):
+    """请求体：{"thread_id": "...", "decisions": {"P-101": "approve"}}。
+
+    decisions 是决定表：设备号对应 "approve"（确认）或 "reject"（驳回）。
+    """
+
+    thread_id: str
+    # 空的决定表会被 LangGraph 当成「没有唤醒」，流程原地不动，所以在门口就拒掉。
+    decisions: dict[str, str] = Field(min_length=1)
+
+
 def create_app(client: OpenAI, store: MiniVectorStore,
-               devices=None, advise_fn=None, conn=None) -> FastAPI:
+               devices=None, advise_fn=None, conn=None,
+               checkpointer=None) -> FastAPI:
+    """checkpointer：传了，/round 才具备「停下来等人确认」的能力（见 graph.build_graph）。"""
     app = FastAPI(title="patrol-agent")
 
     @app.post("/ask")
@@ -50,11 +66,39 @@ def create_app(client: OpenAI, store: MiniVectorStore,
             media_type="text/event-stream",
         )
     if devices is not None and advise_fn is not None:
-        graph = build_graph(devices, advise_fn, conn=conn)
+        graph = build_graph(devices, advise_fn, conn=conn, checkpointer=checkpointer)
 
         @app.post("/round")
         def round_route() -> dict:
-            return graph.invoke({})
+            """跑一轮巡检。
+
+            有等级为「高」的工单时，流程会停下来等班长确认，响应里多出三个键：
+            status、thread_id、pending。thread_id 是提交决定时要带的凭据。
+            没有需要确认的工单时，响应和以前一样，只有四个键。
+            """
+            thread_id = uuid4().hex
+            config = {"configurable": {"thread_id": thread_id}}
+            state = graph.invoke({}, config)
+            # 停下来等人的时候，invoke 的返回值里会多一个 __interrupt__。
+            # 它是对象，不能转成 JSON，所以取出来，只把里面的材料交给班长。
+            paused = state.pop("__interrupt__", None)
+            if paused:
+                return {
+                    **state,
+                    "status": "waiting_review",
+                    "thread_id": thread_id,
+                    "pending": paused[0].value,
+                }
+            return state
+
+        @app.post("/round/review")
+        def review_route(req: ReviewRequest) -> dict:
+            """班长提交决定，唤醒正在等待的那一轮巡检，返回这一轮的最终结果。"""
+            config = {"configurable": {"thread_id": req.thread_id}}
+            # 先查这一轮的存档：没有停在 await_review 上（编号不对，或已经确认过）就拒绝。
+            if graph.get_state(config).next != ("await_review",):
+                raise HTTPException(status_code=409, detail="这一轮不在等待确认")
+            return graph.invoke(Command(resume=req.decisions), config)
 
     return app
 
@@ -137,5 +181,7 @@ def create_default_app() -> FastAPI:
         store=store,
         devices=devices,
         advise_fn=make_advise_fn(client, store, conn),
-        conn=conn
+        conn=conn,
+        # 检查点只存在内存里：服务一重启，等着确认的那几轮就找不回来了。
+        checkpointer=InMemorySaver(),
     )

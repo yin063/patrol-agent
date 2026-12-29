@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 
 from patrol_agent.alerts import check_round
 from patrol_agent.edge_agent import advise
@@ -17,7 +18,13 @@ class OverAllState(TypedDict):
     advice: list[str]
 
 
-def build_graph(devices: list[dict], advise_fn: Callable[[dict], str],conn=None):
+def build_graph(
+    devices: list[dict],
+    advise_fn: Callable[[dict], str],
+    conn=None,
+    checkpointer=None,
+):
+    """checkpointer：传了才具备「停下来等人确认」的能力，见下方 await_review。"""
     def poll_readings(state: OverAllState) -> dict:
         return {"readings": simulate_round(devices)}
 
@@ -42,6 +49,41 @@ def build_graph(devices: list[dict], advise_fn: Callable[[dict], str],conn=None)
             return {"tickets": new_tickets}
         return {}
 
+    def needs_review(state: OverAllState) -> str:
+        for ticket in state["tickets"] :
+            if ticket.get("level") == "高" or ticket.get("危险等级") == "高":
+                return "await_review"
+        return END
+
+
+    def await_review(state: OverAllState) -> dict:
+        tickets = state.get("tickets", [])
+        advice = state.get("advice", [])
+        high_indices = [
+        i for i, t in enumerate(tickets)
+        if t.get("level") == "高" or t.get("危险等级") == "高"
+    ]
+        review_items = [
+            {"device_id": tickets[i]["device_id"],
+             "advice": advice[i] if i < len(advice) else "",}
+             for i in high_indices
+            ]
+        decisions = interrupt(review_items)
+        new_tickets = [dict(t) for t in tickets]
+        new_advice = list(advice)
+        for i in high_indices:
+            device_id = new_tickets[i]["device_id"]
+            decision = decisions.get(device_id)
+
+            if decision == "approve":
+                new_tickets[i]["review"] = "已确认"
+            else:
+                new_tickets[i]["review"] = "已驳回"
+                if i < len(new_advice):
+                    new_advice[i] = "[人工已驳回] 暂不执行该处置建议"
+
+        return {"tickets": new_tickets, "advice": new_advice}
+
     builder = StateGraph(state_schema=OverAllState)
 
     builder.add_node("poll_readings", poll_readings)
@@ -55,9 +97,19 @@ def build_graph(devices: list[dict], advise_fn: Callable[[dict], str],conn=None)
     builder.add_edge("raise_alerts", "create_orders")
     builder.add_edge("create_orders", "remember")
     builder.add_edge("remember", "handle_orders")
-    builder.add_edge("handle_orders", END)
+    if checkpointer is not None:
+        # interrupt 靠 checkpointer 记下「停在哪」。没有它，流程停住后唤不醒，
+        # 所以不传 checkpointer 的图不建这条岔路，照老路直接结束。
+        builder.add_node("await_review", await_review)
+        builder.add_conditional_edges(
+            "handle_orders",
+            needs_review,
+            {"await_review": "await_review", END: END},
+        )
+    else:
+        builder.add_edge("handle_orders", END)
 
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
 
 def main() -> None:
     # 1. 设备台账
