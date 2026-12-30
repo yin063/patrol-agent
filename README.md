@@ -38,7 +38,7 @@ poll_readings ──► raise_alerts ──► create_orders ──► remember 
 - [x] 边端 Agent：告警判级、工单合并、基于手册的处置建议、模型不可用降级
 - [x] LangGraph 流水线：读数 → 告警 → 工单 → 告警落库 → 建议一键执行
 - [x] FastAPI 服务：`/ask`、`/ask_stream`（SSE 流式）、`/round`、`/round/review`
-- [x] Streamlit 看板：一键巡检、工单与建议展示、手册问答
+- [x] Streamlit 看板：一键巡检、工单与建议展示、人工确认、手册问答
 - [x] 告警历史 SQLite 落库模块（`history.py`）
 - [x] Docker 镜像（uv 构建，启动即运行 API 服务）
 - [x] 评测集：20 题，Hit@1=90%、Hit@3=100%（bge-m3 + 余弦相似度） 
@@ -47,7 +47,7 @@ poll_readings ──► raise_alerts ──► create_orders ──► remember 
 - [x] 工具调用模块（`agent_tools.py`）：LLM 通过 Function Calling 自主调用「查手册 / 查历史」工具，手册资料由代码保证必查，附离线验收测试与本地演示脚本
 - [x] 工具调用接入 `/round` 主流程：`/round` 的处置建议改由工具调用生成，出错时降级为兜底提示
 - [x] 人工确认：高等级工单的处置建议先停下等待确认，`/round/review` 提交决定后流程继续；确认、驳回、编号错误、重复提交均有接口测试
-- [ ] 看板支持人工确认（当前只能通过接口提交决定）
+- [x] 看板支持人工确认：高等级工单逐张选择「确认」或「驳回」（默认驳回），提交后显示本轮最终结果
 - [ ] 看板展示告警趋势
 - [ ] 接入真实设备读数（当前为模拟）
 - [ ] 云端双层图编排
@@ -126,6 +126,8 @@ uv run streamlit run src/patrol_agent/dashboard.py
 
 看板提供「一键巡检」（展示读数 / 告警 / 工单统计、工单详情、处置建议）和「手册问答」两个区域。后端地址默认 `http://localhost:8000`，可通过环境变量 `PATROL_API_BASE` 修改。
 
+点「巡检一轮」后，如果本轮有「高」级工单，看板会提示等待确认，并逐张列出待确认的建议，每张可选「确认」或「驳回」，默认驳回。点「提交决定」后，决定提交到 `/round/review`，看板随即显示这一轮的最终结果。看板靠会话状态记住这一轮，中途点别的控件不会丢失待确认的工单；后端重启后再提交，会提示「这一轮不在等待确认」。
+
 ## Docker
 
 ```bash
@@ -175,8 +177,8 @@ patrol-agent/
 │   ├── graph.py              LangGraph 巡检流水线（含人工确认分支）
 │   ├── history.py            告警历史 SQLite 落库与统计
 │   ├── server.py             FastAPI 服务（`/ask`、`/round`、`/round/review`）；`make_advise_fn` 装配处置函数
-│   └── dashboard.py          Streamlit 看板
-├── tests/                    22 个测试文件，覆盖各模块（离线，不依赖模型）
+│   └── dashboard.py          Streamlit 看板，含人工确认
+├── tests/                    23 个测试文件，覆盖各模块（离线，不依赖模型）
 ├── Dockerfile
 └── pyproject.toml
 ```
@@ -190,4 +192,3 @@ patrol-agent/
 - `/round` 的耗时主要在本地模型推理，工单越多越慢，看板已将超时设为 600 秒。
 - 语料仅 9 个小节，命中率数字的区分度有限。
 - 等待确认的状态保存在内存检查点器（`InMemorySaver`）里，服务重启后未确认的工单会丢失，此时提交决定返回 409。
-- 看板只读取 `readings / alerts / tickets / advice`。流程停下等待确认时，看板仍会把建议完整显示出来，不提示哪些工单待确认，也没有确认或驳回按钮，目前只能通过 `/round/review` 接口提交决定。
